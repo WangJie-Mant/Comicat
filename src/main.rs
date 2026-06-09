@@ -84,6 +84,32 @@ async fn main() -> Result<()> {
 
     info!("已连接到 NapCat WebSocket");
 
+    // ── Fetch bot identity ─────────────────────────────
+
+    let bot_identity = match dispatcher
+        .call(crate::bot::action::GetLoginInfo::new())
+        .await
+    {
+        Ok(resp) => match resp.data {
+            Some(ref data) => {
+                info!(
+                    bot_uin = data.user_id,
+                    bot_nickname = %data.nickname,
+                    "已获取 Bot 登录信息"
+                );
+                (data.user_id, data.nickname.clone())
+            }
+            None => {
+                warn!("get_login_info 返回空 data，使用默认值");
+                (0_i64, "Comineko".to_string())
+            }
+        },
+        Err(e) => {
+            warn!("获取 Bot 登录信息失败: {e}，使用默认值");
+            (0_i64, "Comineko".to_string())
+        }
+    };
+
     // ── Build AppContext ───────────────────────────────
 
     let app = Arc::new(
@@ -93,6 +119,8 @@ async fn main() -> Result<()> {
             jm_service,
             config_service,
             user_manager,
+            bot_identity.0,
+            bot_identity.1,
         )
         .await,
     );

@@ -4,8 +4,10 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::bot::action::Action;
-use crate::bot::response::{ActionResponse, SendMessageResponse};
+use crate::bot::action::{Action, ForwardNode};
+use crate::bot::response::{
+    ActionResponse, SendForwardMsgResponse, SendMessageResponse, UploadGroupFileResponse,
+};
 use crate::bot::writer::WriterCommand;
 
 // ── ActionDispatcher ─────────────────────────────────────
@@ -34,10 +36,7 @@ impl ActionDispatcher {
     /// Send an action and await its typed response.
     ///
     /// This is the primary API. Uses echo matching internally.
-    pub async fn call<A: Action>(
-        &self,
-        action: A,
-    ) -> Result<ActionResponse<A::Response>> {
+    pub async fn call<A: Action>(&self, action: A) -> Result<ActionResponse<A::Response>> {
         let echo = uuid::Uuid::new_v4().to_string();
         let action_name = action.action_name();
 
@@ -61,17 +60,10 @@ impl ActionDispatcher {
             .context("writer task 已关闭")?;
 
         // Await response with timeout
-        let raw: ActionResponse<Value> = tokio::time::timeout(
-            Duration::from_secs(30),
-            rx,
-        )
-        .await
-        .context(format!(
-            "等待 action {action_name} 响应超时 (30s)"
-        ))?
-        .context(format!(
-            "action {action_name} 响应通道已关闭"
-        ))?;
+        let raw: ActionResponse<Value> = tokio::time::timeout(Duration::from_secs(30), rx)
+            .await
+            .context(format!("等待 action {action_name} 响应超时 (30s)"))?
+            .context(format!("action {action_name} 响应通道已关闭"))?;
 
         // Check for errors
         if !raw.is_ok() {
@@ -84,10 +76,7 @@ impl ActionDispatcher {
 
         // Deserialize data into typed response
         let typed_data: Option<A::Response> = match raw.data {
-            Some(v) => Some(
-                serde_json::from_value(v)
-                    .context("反序列化 action 响应数据失败")?,
-            ),
+            Some(v) => Some(serde_json::from_value(v).context("反序列化 action 响应数据失败")?),
             None => None,
         };
 
@@ -157,17 +146,45 @@ impl ActionDispatcher {
     }
 
     /// Upload a file to a group.
+    ///
+    /// Returns typed `UploadGroupFileResponse` with file metadata
+    /// needed for constructing file-card forward nodes.
     pub async fn upload_group_file(
         &self,
         group_id: i64,
         file_path: &str,
         file_name: &str,
-    ) -> Result<ActionResponse<Value>> {
+    ) -> Result<ActionResponse<UploadGroupFileResponse>> {
         self.call(crate::bot::action::UploadGroupFile::new(
-            group_id,
-            file_path,
-            file_name,
+            group_id, file_path, file_name,
         ))
         .await
+    }
+
+    /// Send a merged-forward chat record to a group.
+    ///
+    /// `nodes` are the forward-message nodes in display order.
+    /// Each node represents one "message" in the chat record.
+    ///
+    /// Retries once on transient NapCat timeout (retcode=1200).
+    pub async fn send_group_forward_msg(
+        &self,
+        group_id: i64,
+        nodes: Vec<ForwardNode>,
+    ) -> Result<ActionResponse<SendForwardMsgResponse>> {
+        // Clone nodes for potential retry
+        let nodes_clone = nodes.clone();
+        let action = crate::bot::action::SendGroupForwardMsg::new(group_id, nodes);
+        match self.call(action).await {
+            Ok(resp) => Ok(resp),
+            Err(e) if format!("{e}").contains("retcode=1200") => {
+                tracing::warn!(group_id, "send_group_forward_msg 超时，重试一次");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let retry_action =
+                    crate::bot::action::SendGroupForwardMsg::new(group_id, nodes_clone);
+                self.call(retry_action).await
+            }
+            Err(e) => Err(e),
+        }
     }
 }

@@ -38,48 +38,54 @@ pub fn register(router: &mut CommandRouter) {
                 let comic_title = comic.name.clone();
                 let chapter_count = comic.chapter_infos.len();
 
-                // ── CRITICAL: spawn background task ──────
-                // The download + PDF generation + upload may take MINUTES.
-                // We spawn it as a separate task so the event loop continues
-                // processing other commands immediately.
+                // ── SPAWN background task ──────────────────────
+                // The download + PDF generation may take MINUTES.
                 let app = ctx.app.clone();
                 let group_id = ctx.group_id;
-                let dispatcher = app.dispatcher.clone();
                 let title_for_bg = comic_title.clone();
 
                 tokio::spawn(async move {
-                    match app
-                        .download_service
-                        .download_and_upload_to_group(aid, group_id)
-                        .await
-                    {
+                    // Step 1: Download + export PDF
+                    match app.download_service.download_and_export_pdf(aid).await {
                         Ok(pdf_path) => {
-                            let pdf_name = pdf_path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| format!("{}.pdf", title_for_bg));
+                            let path_str = pdf_path.to_string_lossy().to_string();
 
-                            let _ = dispatcher
-                                .send_group_msg(
+                            // Step 2: Send result as merged-forward chat record
+                            // (file is embedded via file:// protocol in the forward node)
+                            if let Err(e) = app
+                                .forward_service
+                                .send_download_result(group_id, &path_str, &title_for_bg)
+                                .await
+                            {
+                                tracing::error!(
+                                    error = %e,
                                     group_id,
-                                    &format!(
-                                        "✅ 下载完成nya！\n\
-                                         {title}\n\
-                                         \n\
-                                         在群文件查看nya~",
-                                        title = title_for_bg,
-                                    ),
-                                )
-                                .await;
+                                    title = %title_for_bg,
+                                    "发送下载结果转发消息失败"
+                                );
+
+                                // Fall back to plain text notification
+                                let _ = app
+                                    .dispatcher
+                                    .send_group_msg(
+                                        group_id,
+                                        &format!(
+                                            "✅ 下载完成nya！\n\
+                                             {title}\n\
+                                             PDF 已生成，但转发消息发送失败: {e}",
+                                            title = title_for_bg,
+                                        ),
+                                    )
+                                    .await;
+                            }
                         }
                         Err(e) => {
-                            let _ = dispatcher
-                                .send_group_msg(
+                            let _ = app
+                                .forward_service
+                                .send_download_failure(
                                     group_id,
-                                    &format!(
-                                        "❌ 下载失败nyaTT: {title}\n错误: {e}",
-                                        title = title_for_bg,
-                                    ),
+                                    &title_for_bg,
+                                    &format!("{:#}", e),
                                 )
                                 .await;
                         }

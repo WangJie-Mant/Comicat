@@ -21,6 +21,8 @@ impl ActionRegistry {
                 | "send_private_msg"
                 | "upload_group_file"
                 | "upload_private_file"
+                | "send_group_forward_msg"
+                | "get_login_info"
                 | "get_group_info"
                 | "get_group_list"
                 | "get_group_member_list"

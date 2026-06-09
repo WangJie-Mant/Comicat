@@ -4,39 +4,37 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tracing::info;
 
-use crate::bot::dispatcher::ActionDispatcher;
 use crate::services::jm_service::JmService;
 
-/// Orchestrates the full download → PDF → upload pipeline.
+/// Orchestrates the download → PDF export pipeline.
+///
+/// File delivery (upload to group files / forward messages) is handled
+/// separately by `ForwardService` — this service only deals with
+/// downloading chapters and generating the PDF.
 pub struct DownloadService {
     jm_service: Arc<JmService>,
-    dispatcher: ActionDispatcher,
 }
 
 impl DownloadService {
-    pub fn new(jm_service: Arc<JmService>, dispatcher: ActionDispatcher) -> Self {
-        Self {
-            jm_service,
-            dispatcher,
-        }
+    pub fn new(jm_service: Arc<JmService>) -> Self {
+        Self { jm_service }
     }
 
-    /// Download a comic, export to PDF, and upload to a group.
+    /// Download a comic and export it to a PDF.
     ///
-    /// Returns the path to the generated PDF on success.
-    pub async fn download_and_upload_to_group(
+    /// Returns the absolute path to the generated PDF on success.
+    ///
+    /// If the comic is already downloaded on disk, the download step
+    /// is skipped and only the PDF export runs.
+    pub async fn download_and_export_pdf(
         &self,
         aid: i64,
-        group_id: i64,
     ) -> Result<PathBuf> {
-        info!(aid, group_id, "开始下载漫画并上传到群");
+        info!(aid, "开始下载漫画并导出 PDF");
 
         // Step 1: Start downloading all chapters.
-        // If the comic is already fully downloaded on disk, treat that as success
-        // and skip straight to PDF export.
         match self.jm_service.download_comic(aid).await {
             Ok(()) => {
-                // Step 2: Wait for downloads to finish
                 self.wait_for_download_complete(aid)
                     .await
                     .context("等待下载完成超时")?;
@@ -45,47 +43,25 @@ impl DownloadService {
                 let msg = format!("{e}");
                 if msg.contains("所有章节都已存在") || msg.contains("无需重复下载") {
                     info!(aid, "漫画已下载，跳过下载直接导出 PDF");
-                    // Fall through — comic is already on disk
                 } else {
                     return Err(e);
                 }
             }
         }
 
-        // Get comic metadata (works whether just downloaded or already cached)
+        // Get comic metadata
         let comic = self.jm_service.get_comic(aid).await?;
 
-        // Step 3: Export to PDF (CPU-bound, uses rayon internally in jmcomica)
+        // Step 2: Export to PDF (CPU-bound, uses rayon internally)
         let pdf_path = self.jm_service.export_pdf(&comic).await?;
 
-        let pdf_name = pdf_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| format!("{}.pdf", comic.name));
-
-        info!(path = %pdf_path.display(), "PDF 导出完成，准备上传");
-
-        // NapCat needs an absolute path for file upload
+        // Resolve to absolute path
         let abs_path = std::path::absolute(&pdf_path)
             .unwrap_or_else(|_| pdf_path.clone());
 
-        // Step 4: Upload to group via ActionDispatcher
-        let response = self
-            .dispatcher
-            .upload_group_file(
-                group_id,
-                abs_path.to_string_lossy().as_ref(),
-                &pdf_name,
-            )
-            .await;
+        info!(path = %abs_path.display(), "PDF 导出完成");
 
-        match response {
-            Ok(_) => {
-                info!("文件上传成功: {}", pdf_name);
-                Ok(pdf_path)
-            }
-            Err(e) => Err(e.context("上传文件请求失败")),
-        }
+        Ok(abs_path)
     }
 
     /// Poll until all download tasks for a comic complete (or timeout).
