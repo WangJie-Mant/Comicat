@@ -89,9 +89,14 @@ impl ContextExt for JmContext {
         self.config.clone()
     }
     fn get_jm_client(&self) -> Arc<JmClient> {
-        self.jm_client.clone()
+        JmContext::get_jm_client(self)
     }
     fn get_download_manager(&self) -> Arc<DownloadManager> {
-        self.download_manager.clone()
+        // JmContext::get_download_manager returns &DownloadManager,
+        // but this trait returns Arc. Read directly through the OnceLock.
+        self.download_manager
+            .get()
+            .expect("download_manager not initialized — call init_download_manager() first")
+            .clone()
     }
 }

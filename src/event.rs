@@ -1,10 +1,14 @@
 use serde::Deserialize;
+use serde_json::Value;
 
-use crate::response::ActionResponse;
+use crate::bot::response::ActionResponse;
+
+// ── Sender ────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 pub struct Sender {
     pub user_id: i64,
+
     pub nickname: String,
 
     #[serde(default)]
@@ -13,6 +17,8 @@ pub struct Sender {
     #[serde(default)]
     pub role: String,
 }
+
+// ── Group Message Event ───────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 pub struct GroupMessageEvent {
@@ -30,12 +36,23 @@ pub struct GroupMessageEvent {
     pub sender: Sender,
 }
 
+// ── Heartbeat Meta Event ──────────────────────────────────
+
 #[derive(Debug, Deserialize)]
 pub struct HeartbeatEvent {
     pub post_type: String,
 
     pub meta_event_type: String,
 }
+
+// ── Meta Event ────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct MetaEvent {
+    pub meta_event_type: String,
+}
+
+// ── Event ─────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "post_type")]
@@ -50,12 +67,13 @@ pub enum Event {
     Unknown,
 }
 
-pub enum WsPacket {
-    Event(Event),
-    Response(ActionResponse<serde_json::Value>),
-}
+// ── WsPacket ──────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
-pub struct MetaEvent {
-    pub meta_event_type: String,
+/// Union type for incoming WebSocket packets.
+pub enum WsPacket {
+    /// An event pushed by NapCat (message, meta_event, etc.).
+    Event(Event),
+
+    /// A response to a previously-sent action.
+    Response(ActionResponse<Value>),
 }

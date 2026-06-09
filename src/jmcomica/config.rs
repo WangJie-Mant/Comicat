@@ -55,9 +55,34 @@ impl Config {
         Ok(config)
     }
 
+    /// Create a default Config from a directory path, without needing a JmContext.
+    /// Used for bootstrapping when the context hasn't been fully initialized yet.
+    pub fn default_from_dir(dir: &std::path::Path) -> Self {
+        let config_path = dir.join("config.json");
+        let config = if config_path.exists() {
+            let config_string = std::fs::read_to_string(&config_path).unwrap_or_default();
+            Config::merge_config(&config_string, dir)
+        } else {
+            Config::default(dir)
+        };
+        // Attempt to save (non-fatal if it fails during bootstrap)
+        if let Ok(config_string) = serde_json::to_string_pretty(&config) {
+            let _ = std::fs::write(&config_path, config_string);
+        }
+        config
+    }
+
     pub fn save(&self, ctx: &JmContext) -> anyhow::Result<()> {
         let resource_dir = ctx.resource_dir.clone();
         let config_path = resource_dir.join("config.json");
+        let config_string = serde_json::to_string_pretty(self)?;
+        std::fs::write(config_path, config_string)?;
+        Ok(())
+    }
+
+    /// Save config to a directory path directly (no JmContext needed).
+    pub fn save_to_dir(&self, dir: &std::path::Path) -> anyhow::Result<()> {
+        let config_path = dir.join("config.json");
         let config_string = serde_json::to_string_pretty(self)?;
         std::fs::write(config_path, config_string)?;
         Ok(())
@@ -100,8 +125,8 @@ impl Config {
         Config {
             username: String::new(),
             password: String::new(),
-            download_dir: app_data_dir.join("漫画下载"),
-            export_dir: app_data_dir.join("漫画导出"),
+            download_dir: app_data_dir.join("comicDownload"),
+            export_dir: app_data_dir.join("comicExport"),
             download_format: DownloadFormat::default(),
             dir_fmt: "{comic_title}/{chapter_title}".to_string(),
             proxy_mode: ProxyMode::default(),

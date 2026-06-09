@@ -178,5 +178,5 @@ async fn file_log_watcher(ctx: JmContext) {
 
 pub fn logs_dir(ctx: &JmContext) -> anyhow::Result<std::path::PathBuf> {
     let app_data_dir = ctx.get_app_data_dir().context("获取app_data_dir目录失败")?;
-    Ok(app_data_dir.join("日志"))
+    Ok(app_data_dir.join("logs"))
 }

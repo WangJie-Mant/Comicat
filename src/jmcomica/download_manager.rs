@@ -584,11 +584,12 @@ impl DownloadTask {
     }
 
     fn emit_download_task_update_event(&self) {
-        todo!("Implement download task update event emission");
+        // No-op: Tauri event emission removed during bot migration.
+        // Progress is tracked via DownloadManager's internal state.
     }
 
     fn emit_download_task_create_event(&self) {
-        todo!()
+        // No-op: Tauri event emission removed during bot migration.
     }
 }
 
